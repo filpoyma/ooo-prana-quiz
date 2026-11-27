@@ -166,6 +166,7 @@ const QUESTIONS = SECTIONS.flatMap((section) =>
 );
 
 const STORAGE_KEY = "survey-proektirovanie-v5";
+const WEB3FORMS_ACCESS_KEY = "8f81455f-9218-418a-b724-e1060d1eb3ee";
 
 function defaultAnswers() {
   return QUESTIONS.map((question) => question.answer);
@@ -179,6 +180,7 @@ const state = {
   resumed: false,
   resumeScreen: "question",
   error: "",
+  notice: "",
   savedName: "",
 };
 
@@ -220,6 +222,13 @@ function hasDraft() {
   return state.resumed;
 }
 
+function statusMarkup() {
+  return `
+    <p class="notice" id="notice">${escapeHtml(state.notice)}</p>
+    <p class="error" id="error">${escapeHtml(state.error)}</p>
+  `;
+}
+
 function escapeHtml(value) {
   return value.replace(/[&<>"']/g, (char) => {
     const map = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -249,6 +258,9 @@ function renderStart() {
       `<li><b>${escapeHtml(section.title)}</b><span>${section.questions.length} вопр.</span></li>`,
   ).join("");
   const continueLabel = hasDraft() ? "Продолжить" : "Начать";
+  const send = hasDraft()
+    ? `<button class="ghost" type="button" data-action="send">Отправить на почту</button>`
+    : "";
   const restart = hasDraft()
     ? `<button class="ghost" type="button" data-action="restart">Начать заново</button>`
     : "";
@@ -256,10 +268,12 @@ function renderStart() {
   return `
     <section class="card">
       <h1>Вопросы по процессам компании</h1>
-      <p class="lead">26 вопросов в шести разделах. Где ответ уже известен, он подставлен в поле — его можно поправить, очистить или пропустить. В конце ответы сохранятся файлом на компьютер.</p>
+      <p class="lead">26 вопросов в шести разделах. Где ответ уже известен, он подставлен в поле — его можно поправить, очистить или пропустить. В конце ответы можно скачать или отправить на почту.</p>
       <ul class="sections">${sections}</ul>
+      ${statusMarkup()}
       <div class="actions actions-end">
         ${restart}
+        ${send}
         <button class="primary" type="button" data-action="begin">${continueLabel}</button>
       </div>
     </section>
@@ -307,12 +321,15 @@ function renderReview() {
   return `
     <section class="card">
       <h1>Ответы</h1>
-      <p class="lead">Проверьте текст. Нажмите на ответ, чтобы изменить его. Сохранение скачает файл Markdown.</p>
+      <p class="lead">Проверьте текст. Нажмите на ответ, чтобы изменить его. Файл можно скачать или отправить на почту.</p>
       <div class="review-list">${items}</div>
-      <p class="error" id="error">${escapeHtml(state.error)}</p>
+      ${statusMarkup()}
       <div class="actions">
         <button class="ghost" type="button" data-action="back-last">К последнему вопросу</button>
-        <button class="primary" type="button" data-action="save">Сохранить ответы</button>
+        <div class="actions-cluster">
+          <button class="ghost" type="button" data-action="send">Отправить на почту</button>
+          <button class="primary" type="button" data-action="save">Сохранить ответы</button>
+        </div>
       </div>
     </section>
   `;
@@ -322,9 +339,11 @@ function renderSaved() {
   return `
     <section class="card">
       <h1 class="done-title">Ответы сохранены</h1>
-      <p class="lead">Файл «${escapeHtml(state.savedName)}» записан на компьютер. Черновик в браузере тоже остаётся, его можно открыть и скачать снова.</p>
+      <p class="lead">Файл «${escapeHtml(state.savedName)}» записан на компьютер. Черновик в браузере тоже остаётся: его можно скачать снова или отправить на почту.</p>
+      ${statusMarkup()}
       <div class="actions actions-end">
         <button class="ghost" type="button" data-action="review">Изменить ответы</button>
+        <button class="ghost" type="button" data-action="send">Отправить на почту</button>
         <button class="primary" type="button" data-action="save">Скачать ещё раз</button>
       </div>
     </section>
@@ -441,6 +460,11 @@ function handleAction(action) {
 
   if (action === "save") {
     saveAnswers();
+    return;
+  }
+
+  if (action === "send") {
+    sendAnswers();
   }
 }
 
@@ -492,6 +516,53 @@ function saveAnswers() {
   state.screen = "saved";
   state.error = "";
   render();
+}
+
+async function sendAnswers() {
+  const buttons = [...document.querySelectorAll('[data-action="send"]')];
+  buttons.forEach((button) => {
+    button.disabled = true;
+  });
+  state.error = "";
+  state.notice = "Отправляем…";
+  paintStatus();
+
+  try {
+    const response = await fetch("https://api.web3forms.com/submit", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        access_key: WEB3FORMS_ACCESS_KEY,
+        subject: "Ответы квиза ООО «ПРАНА»",
+        from_name: "Квиз ПРАНА",
+        message: buildMarkdown(),
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) {
+      throw new Error(data.message || "send failed");
+    }
+    state.notice = "Ответы отправлены на почту.";
+    state.error = "";
+  } catch {
+    state.notice = "";
+    state.error = "Не удалось отправить. Скачайте файл и перешлите его вручную.";
+  }
+
+  buttons.forEach((button) => {
+    button.disabled = false;
+  });
+  paintStatus();
+}
+
+function paintStatus() {
+  const notice = document.querySelector("#notice");
+  const error = document.querySelector("#error");
+  if (notice) notice.textContent = state.notice;
+  if (error) error.textContent = state.error;
 }
 
 const hiddenLabelStyle = document.createElement("style");
